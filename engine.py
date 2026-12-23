@@ -74,9 +74,9 @@ def extract_text_from_parts(parts: list) -> str:
 
 
 def call_gemini_json(prompt: str, required_keys=("manim_code",), thinking_budget: int = 24576) -> dict:
-    models = ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
     last_err = ""
-    for round_idx in range(2):
+    for round_idx in range(5):
         for m in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={API_KEY}"
             configs = [
@@ -93,7 +93,7 @@ def call_gemini_json(prompt: str, required_keys=("manim_code",), thinking_budget
                         last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
                         print(f"Model skipped: {last_err}", flush=True)
                         if r.status_code in (429, 500, 502, 503, 504):
-                            time.sleep(4)
+                            time.sleep(15 + round_idx * 10)
                         break
                     mode_lbl = "MAX THINKING" if "thinkingConfig" in cfg else "STANDARD"
                     print(f"Using model: {m} ({mode_lbl})", flush=True)
