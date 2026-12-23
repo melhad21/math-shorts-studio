@@ -26,7 +26,7 @@ MASTER_PROMPT = (
     "(3Blue1Brown + Modern Kinetic Motion style).\n"
     "GOLDEN RULE: ONLY take inspiration from viral dark-background math animations and past approved style. "
     "NEVER copy or duplicate any existing video.\n"
-    "Create a 30-45s English YouTube Short with:\n"
+    "Create a 2 to 2.5 minute (125-155s) English visual math video with:\n"
     "1. 0-2s immediate visual motion hook + curiosity paradox (zero blank frames).\n"
     "2. Visual-first proof (moving dots, rotating vectors, morphing shapes, glowing waves).\n"
     "3. 2-3s dynamic pacing with glowing neon accents (#00F5D4, #FEE440, #F15BB5, #9B5DE5) "
@@ -39,7 +39,7 @@ MASTER_PROMPT = (
     "- 'narration': 75-110 words punchy English voiceover (no stage directions).\n"
     "- 'manim_code': complete runnable Manim Community Edition code starting with `from manim import *` "
     "and defining `class MathShort(Scene):`.\n"
-    f"TOPIC: {TOPIC}\n"
+    f"MINIMUM 2 MINUTES RULE: Build a rich multi-chapter visual explanation (Hook -> Intuition -> Step-by-Step Visual Proof -> Edge Case -> Summary & Loop). Total narration MUST be 320-420 words and total Manim run_time MUST be 125-155 seconds. NEVER fade everything out to a blank black screen at the end.\nTOPIC: {TOPIC}\n"
     f"FEEDBACK: {FEEDBACK if FEEDBACK else 'None (First draft)'}\n"
 )
 
