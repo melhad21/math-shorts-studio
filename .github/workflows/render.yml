@@ -17,6 +17,11 @@ on:
         required: true
         default: 'preview'
         type: string
+      audio_mode:
+        description: 'voice or music'
+        required: false
+        default: 'voice'
+        type: string
 
 jobs:
   build:
@@ -34,11 +39,11 @@ jobs:
           apt-get install -y -qq ffmpeg rclone curl fontconfig ca-certificates
           mkdir -p /usr/local/share/fonts
           curl -fsSL "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf" \
-            -o /usr/local/share/fonts/Montserrat-ExtraBold.ttf || echo "Warning: Montserrat download failed"
+            -o /usr/local/share/fonts/Montserrat-ExtraBold.ttf || true
           fc-cache -f
-          python3 -m pip install --no-cache-dir requests faster-whisper edge-tts numpy && python3 -c 'import faster_whisper, edge_tts, numpy, requests'
+          python3 -m pip install -q --no-cache-dir requests faster-whisper edge-tts numpy
 
-      - name: Load Past Approved Style & Pending Draft (Google Drive)
+      - name: Load Archive, References & Pending Bundle (Google Drive)
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
           RENDER_MODE: ${{ inputs.mode }}
@@ -47,30 +52,32 @@ jobs:
           if [ -n "$RCLONE_CONF" ]; then
             printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
             rclone copyto "gdrive:MathShorts_Studio/archive/last_approved_scene.py" build/last_approved_scene.py || true
+            rclone copyto "gdrive:MathShorts_Studio/references/math_shorts_references.txt" build/references.txt || true
             if [ "$RENDER_MODE" = "final" ]; then
-              rclone copyto "gdrive:MathShorts_Studio/pending/scene.py" build/pending_scene.py || true
-              rclone copyto "gdrive:MathShorts_Studio/pending/narration.txt" build/pending_narration.txt || true
-              rclone copyto "gdrive:MathShorts_Studio/pending/voice.wav" build/pending_voice.wav || true
+              rclone copyto "gdrive:MathShorts_Studio/pending/scenes_bundle.json" build/pending_bundle.json || true
+              rclone copy "gdrive:MathShorts_Studio/pending/voices" build/ || true
             fi
           fi
 
-      - name: Run AI Math Short Engine
+      - name: Run Scene-by-Scene Cinema Engine (Max Thinking)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
           USER_FEEDBACK: ${{ inputs.feedback }}
           RENDER_MODE: ${{ inputs.mode }}
+          AUDIO_MODE: ${{ inputs.audio_mode }}
         run: python3 engine.py
 
-      - name: Save Pending Draft For Final Render (Google Drive)
+      - name: Save Pending Multi-Scene Bundle (Google Drive)
         if: inputs.mode == 'preview'
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: |
           if [ -n "$RCLONE_CONF" ]; then
-            rclone copyto build/scene.py "gdrive:MathShorts_Studio/pending/scene.py" || true
-            rclone copyto build/narration.txt "gdrive:MathShorts_Studio/pending/narration.txt" || true
-            rclone copyto build/voice.wav "gdrive:MathShorts_Studio/pending/voice.wav" || true
+            rclone copyto build/scenes_bundle.json "gdrive:MathShorts_Studio/pending/scenes_bundle.json" || true
+            mkdir -p build/voices_up
+            cp build/voice_*.wav build/voices_up/ 2>/dev/null || true
+            rclone sync build/voices_up "gdrive:MathShorts_Studio/pending/voices" || true
           fi
 
       - name: Upload Preview Artifact (For Phone)
@@ -80,7 +87,7 @@ jobs:
           name: preview-video
           path: build/preview.mp4
 
-      - name: Upload Final 1080p60 to Outputs & Learning Archive (Google Drive 5TB)
+      - name: Upload Final 1080p60 to Outputs & Archive (Google Drive 5TB)
         if: inputs.mode == 'final'
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
