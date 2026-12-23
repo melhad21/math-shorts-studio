@@ -1,3 +1,4 @@
+import time
 import os
 import sys
 import re
@@ -81,31 +82,35 @@ def parse_safe_json(raw_text: str) -> dict:
         i += 1
     return json.loads("".join(clean_chars), strict=False)
 
-def call_gemini_json(prompt: str, required_keys=("manim_code",)) -> dict:
-    models = ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+def call_gemini_json(prompt, required_keys=("manim_code",)):
+    models = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-carbon", "gemini-4-neon"]
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.65},
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}
     }
     last_err = ""
-    for m in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={API_KEY}"
-        try:
-            r = requests.post(url, json=payload, timeout=120)
-            if r.status_code != 200:
-                last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
-                print(f"Model skipped: {last_err}")
-                continue
-            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = parse_safe_json(txt)
-            if not all(k in parsed and str(parsed[k]).strip() for k in required_keys):
-                raise ValueError(f"Missing required keys: {required_keys}")
-            print(f"Using model: {m}")
-            return parsed
-        except Exception as e:
-            last_err = f"{m} -> {e}"
-            print(f"Model failed: {last_err}")
+    for round_idx in range(3):
+        for m in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={API_KEY}"
+            try:
+                r = requests.post(url, json=payload, timeout=120)
+                if r.status_code != 200:
+                    last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
+                    print(f"Model skipped (round {round_idx+1}/3): {last_err}", flush=True)
+                    if r.status_code in (500, 502, 503, 504):
+                        time.sleep(5 + round_idx * 5)
+                    continue
+                print(f"Using model: {m}", flush=True)
+                txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = parse_safe_json(txt)
+                if not all(k in parsed and str(parsed[k]).strip() for k in required_keys):
+                    raise ValueError(f"Missing required keys: {required_keys}")
+                return parsed
+            except Exception as e:
+                last_err = f"{m} -> {e}"
+                print(f"Model failed (round {round_idx+1}/3): {last_err}", flush=True)
     raise RuntimeError(f"Gemini API failed: {last_err}")
+
 
 def generate_voiceover(text: str, out_wav: str = "build/voice.wav") -> str:
     tts_models = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
