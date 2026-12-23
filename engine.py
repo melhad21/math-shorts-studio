@@ -1,3 +1,5 @@
+import threading
+API_LOCK = threading.Lock()
 import os
 import sys
 import re
@@ -86,7 +88,9 @@ def call_gemini_json(prompt: str, required_keys=("manim_code",), thinking_budget
             for cfg in configs:
                 payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg}
                 try:
-                    r = requests.post(url, json=payload, timeout=240)
+                    with API_LOCK:
+                        time.sleep(4)
+                        r = requests.post(url, json=payload, timeout=240)
                     if r.status_code == 400 and "thinkingConfig" in cfg:
                         continue
                     if r.status_code != 200:
