@@ -36,7 +36,7 @@ jobs:
           curl -fsSL "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf" \
             -o /usr/local/share/fonts/Montserrat-ExtraBold.ttf || echo "Warning: Montserrat download failed"
           fc-cache -f
-          pip install -q --no-cache-dir requests faster-whisper edge-tts numpy
+          python3 -m pip install --no-cache-dir requests faster-whisper edge-tts numpy && python3 -c 'import faster_whisper, edge_tts, numpy, requests'
 
       - name: Load Past Approved Style & Pending Draft (Google Drive)
         env:
