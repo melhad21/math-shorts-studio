@@ -10,6 +10,7 @@ import asyncio
 import subprocess
 import requests
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 API_KEY = os.environ["GEMINI_API_KEY"]
 TOPIC = os.environ.get("VIDEO_TOPIC", "Evaluate the integral of (x^2 + 2x + 5)/(x + 1) from 0 to 4")
@@ -91,7 +92,7 @@ def call_gemini_json(prompt: str, required_keys=("manim_code",), thinking_budget
                     if r.status_code != 200:
                         last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
                         print(f"Model skipped: {last_err}", flush=True)
-                        if r.status_code in (500, 502, 503, 504):
+                        if r.status_code in (429, 500, 502, 503, 504):
                             time.sleep(4)
                         break
                     mode_lbl = "MAX THINKING" if "thinkingConfig" in cfg else "STANDARD"
@@ -158,7 +159,6 @@ def generate_cinematic_bgm_and_sfx(total_dur: float, scene_boundaries: list, out
     n_samples = int(sr * total_dur)
     t = np.linspace(0, total_dur, n_samples, endpoint=False)
 
-    # Deep atmospheric harmonic synth pad with subtle pulse (3Blue1Brown / MindSphere vibe)
     pulse = 0.72 + 0.28 * np.sin(2 * np.pi * (108.0 / 60.0) * t) ** 4
     bgm = (
         0.20 * np.sin(2 * np.pi * 110.0 * t)
@@ -168,7 +168,6 @@ def generate_cinematic_bgm_and_sfx(total_dur: float, scene_boundaries: list, out
     ) * pulse
 
     sfx = np.zeros_like(t)
-    # Place crisp whoosh + subtle chime at every scene transition
     for b_sec in [0.0] + scene_boundaries:
         idx = int(b_sec * sr)
         w_len = int(0.45 * sr)
@@ -275,12 +274,12 @@ def generate_scene_code(scene: dict, target_dur: float, video_title: str) -> str
         "### STRICT TECHNICAL & AESTHETIC RULES:\n"
         "1. Start with `from manim import *` and define `class MathScene(Scene):`.\n"
         "2. Set `config.frame_width = 9`, `config.frame_height = 16`, `self.camera.background_color = '#090A0F'`.\n"
-        "3. Add a subtle dark background `NumberPlane` (opacity 0.12, stroke_width 1) so the canvas feels rich & cinematic, never flat dead black.\n"
+        "3. Keep the background clean and dark (no cluttered bright axes or giant overlapping background circles).\n"
         "4. SAFE ZONE & ZERO OVERLAP: Keep ALL text/equations/shapes inside x in [-3.8, 3.8] and y in [-3.8, 6.4]. "
-        "Leave y < -4.0 completely empty for captions! Use `VGroup(...).arrange(DOWN, buff=0.5)` and `.scale_to_fit_width(min(m.width, 7.2))` so NOTHING ever clips or overlaps.\n"
+        "Leave y < -4.0 completely empty for captions! Use `VGroup(...).arrange(DOWN, buff=0.65)` and `.scale_to_fit_width(min(m.width, 7.2))` so NOTHING ever clips or overlaps.\n"
         "5. MIND-BLOWING VISUALS: Use `MathTex` with color-coded substrings, `SurroundingRectangle(..., color='#F15BB5', corner_radius=0.14)` for active steps, "
-        "rounded `Formula Box` callouts (`RoundedRectangle` + `MathTex`), smooth `TransformMatchingTex`, or glowing `Axes`/curves/vectors when geometric.\n"
-        "6. NEVER fade everything out to a blank black screen at the end of the scene! Leave the key visual/equation cleanly on screen for the final second.\n"
+        "rounded `Formula Box` callouts (`RoundedRectangle` + `MathTex`), smooth `TransformMatchingTex`, or glowing curves/vectors when geometric.\n"
+        "6. NEVER duplicate text on top of itself! Always fade out or transform old terms cleanly. NEVER fade everything out to a blank black screen at the end.\n"
         f"PAST APPROVED STYLE SNIPPET:\n{STYLE_MEMORY[:1200] if STYLE_MEMORY else 'Set the gold standard!'}\n\n"
         "Return STRICT JSON ONLY with key 'manim_code'. Double-check all Python syntax and LaTeX escaping!"
     )
@@ -288,18 +287,43 @@ def generate_scene_code(scene: dict, target_dur: float, video_title: str) -> str
     return res["manim_code"]
 
 
-def render_single_scene(idx: int, code: str, target_dur: float, fps: int, res_str: str, quality_flag: str) -> str:
+def prepare_scene_task(sc: dict, video_title: str) -> dict:
+    idx = int(sc["scene_num"])
+    nar = str(sc.get("narration", "")).strip()
+    wav_path = f"build/voice_{idx}.wav"
+    if AUDIO_MODE == "voice" and nar:
+        print(f"[Parallel AI] Generating voiceover for Scene {idx}...", flush=True)
+        generate_voiceover(nar, wav_path)
+        target_dur = get_duration(wav_path) + 0.45
+    else:
+        target_dur = float(sc.get("target_duration", 17.0))
+    print(f"[Parallel AI] Coding Manim for Scene {idx} (target {target_dur:.2f}s)...", flush=True)
+    code = generate_scene_code(sc, target_dur, video_title)
+    return {
+        "scene_num": idx,
+        "narration": nar,
+        "target_duration": target_dur,
+        "manim_code": code,
+    }
+
+
+def render_single_scene(idx: int, code: str, target_dur: float, fps: int, res_str: str, quality_flag: str):
     py_path = f"build/scene_{idx}.py"
+    media_dir = f"build/media_{idx}"
     with open(py_path, "w", encoding="utf-8") as f:
         f.write(code)
 
     for attempt in range(3):
-        shutil.rmtree("media", ignore_errors=True)
-        cmd = ["manim", quality_flag, "-r", res_str, "--fps", str(fps), py_path, "MathScene", "-o", f"raw_{idx}.mp4"]
+        shutil.rmtree(media_dir, ignore_errors=True)
+        cmd = [
+            "manim", "--media_dir", media_dir,
+            quality_flag, "-r", res_str, "--fps", str(fps),
+            py_path, "MathScene", "-o", f"raw_{idx}.mp4",
+        ]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0:
             break
-        print(f"Scene {idx} Manim error (attempt {attempt + 1}), auto-fixing...", flush=True)
+        print(f"[Scene {idx}] Manim error (attempt {attempt + 1}), auto-fixing...", flush=True)
         print(res.stderr[-700:], flush=True)
         with open(py_path, encoding="utf-8") as f:
             old_code = f.read()
@@ -315,14 +339,13 @@ def render_single_scene(idx: int, code: str, target_dur: float, fps: int, res_st
         raise RuntimeError(f"Scene {idx} failed Manim render after 3 attempts.")
 
     raw_mp4 = ""
-    for root, _, files in os.walk("media"):
+    for root, _, files in os.walk(media_dir):
         if f"raw_{idx}.mp4" in files:
             raw_mp4 = os.path.join(root, f"raw_{idx}.mp4")
             break
     if not raw_mp4:
-        raise FileNotFoundError(f"raw_{idx}.mp4 not found")
+        raise FileNotFoundError(f"raw_{idx}.mp4 not found in {media_dir}")
 
-    # Sync scene video to exact target_dur (smooth speed adjustment + clone pad, ZERO black frames)
     raw_dur = max(0.5, get_duration(raw_mp4))
     ratio = max(0.70, min(1.55, target_dur / raw_dur))
     synced_mp4 = f"build/synced_{idx}.mp4"
@@ -333,7 +356,7 @@ def render_single_scene(idx: int, code: str, target_dur: float, fps: int, res_st
         "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
         synced_mp4,
     ], check=True)
-    return synced_mp4, code
+    return idx, synced_mp4, code
 
 
 def main():
@@ -341,50 +364,57 @@ def main():
     fps = 24 if MODE == "preview" else 60
     res_str = "540,960" if MODE == "preview" else "1080,1920"
     q_flag = "-ql" if MODE == "preview" else "-qh"
+    render_workers = min(4, os.cpu_count() or 4)
 
     bundle_path = "build/scenes_bundle.json"
     pending_bundle = "build/pending_bundle.json"
 
     if MODE == "final" and os.path.exists(pending_bundle):
-        print("Reusing approved multi-scene bundle for 1080p60 final render...", flush=True)
+        print("Reusing approved multi-scene bundle for 1080p60 parallel final render...", flush=True)
         with open(pending_bundle, encoding="utf-8") as f:
             bundle = json.load(f)
     else:
         print("Stage 1: Architecting 6-scene cinema storyboard (Max Thinking)...", flush=True)
         plan = build_storyboard()
         scenes_data = []
-        for sc in plan["scenes"]:
-            idx = int(sc["scene_num"])
-            nar = str(sc.get("narration", "")).strip()
-            wav_path = f"build/voice_{idx}.wav"
-            if AUDIO_MODE == "voice" and nar:
-                print(f"Stage 2: Generating voiceover for Scene {idx}...", flush=True)
-                generate_voiceover(nar, wav_path)
-                target_dur = get_duration(wav_path) + 0.45
-            else:
-                target_dur = float(sc.get("target_duration", 17.0))
-            print(f"Stage 3: Coding Manim for Scene {idx} (target {target_dur:.2f}s)...", flush=True)
-            code = generate_scene_code(sc, target_dur, plan["title"])
-            scenes_data.append({
-                "scene_num": idx,
-                "narration": nar,
-                "target_duration": target_dur,
-                "manim_code": code,
-            })
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futs = [pool.submit(prepare_scene_task, sc, plan["title"]) for sc in plan["scenes"]]
+            for fut in as_completed(futs):
+                scenes_data.append(fut.result())
+        scenes_data.sort(key=lambda x: x["scene_num"])
         bundle = {"title": plan["title"], "scenes": scenes_data}
         with open(bundle_path, "w", encoding="utf-8") as f:
             json.dump(bundle, f, indent=2)
+
+    print(f"Stage 2: Parallel Manim Rendering ({render_workers} workers, {res_str} @ {fps}fps)...", flush=True)
+    rendered_map = {}
+    with ThreadPoolExecutor(max_workers=render_workers) as pool:
+        futs = [
+            pool.submit(
+                render_single_scene,
+                int(sc["scene_num"]),
+                sc["manim_code"],
+                float(sc["target_duration"]),
+                fps,
+                res_str,
+                q_flag,
+            )
+            for sc in bundle["scenes"]
+        ]
+        for fut in as_completed(futs):
+            idx, synced_mp4, final_code = fut.result()
+            rendered_map[idx] = (synced_mp4, final_code)
+            print(f"[Parallel Render] Scene {idx} finished!", flush=True)
 
     synced_videos = []
     voice_files = []
     scene_boundaries = []
     elapsed = 0.0
 
-    for sc in bundle["scenes"]:
+    for sc in sorted(bundle["scenes"], key=lambda x: int(x["scene_num"])):
         idx = int(sc["scene_num"])
         target_dur = float(sc["target_duration"])
-        print(f"Stage 4: Rendering Scene {idx}/{len(bundle['scenes'])} ({res_str} @ {fps}fps)...", flush=True)
-        synced_mp4, final_code = render_single_scene(idx, sc["manim_code"], target_dur, fps, res_str, q_flag)
+        synced_mp4, final_code = rendered_map[idx]
         sc["manim_code"] = final_code
         synced_videos.append(synced_mp4)
 
@@ -393,7 +423,6 @@ def main():
             if not os.path.exists(wav_path) and sc["narration"]:
                 generate_voiceover(sc["narration"], wav_path)
             if os.path.exists(wav_path):
-                # Pad voice clip to exact target_dur so every scene stays locked in sync
                 padded_wav = f"build/voice_pad_{idx}.wav"
                 subprocess.run([
                     "ffmpeg", "-y", "-i", wav_path,
@@ -405,13 +434,11 @@ def main():
         elapsed += target_dur
         scene_boundaries.append(elapsed)
 
-    # Save updated bundle & best scene for archive memory
     with open(bundle_path, "w", encoding="utf-8") as f:
         json.dump(bundle, f, indent=2)
     with open("build/scene.py", "w", encoding="utf-8") as f:
         f.write(bundle["scenes"][0]["manim_code"])
 
-    # Concatenate all synced scene videos
     with open("build/vlist.txt", "w", encoding="utf-8") as f:
         for v in synced_videos:
             f.write(f"file '{os.path.abspath(v)}'\n")
