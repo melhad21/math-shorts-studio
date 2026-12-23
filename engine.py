@@ -45,7 +45,13 @@ def call_gemini_json(prompt):
         r = requests.post(url, json=payload, timeout=120)
         if r.status_code == 200:
             print(f"Using model: {m}")
-            return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            raw = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            import re
+            try:
+                return json.loads(raw, strict=False)
+            except Exception:
+                fixed_raw = re.sub(r"\\(?!["\\/bfnrtu])", r"\\\\", raw)
+                return json.loads(fixed_raw, strict=False)
         last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
     raise RuntimeError(f"Gemini API failed: {last_err}")
 
