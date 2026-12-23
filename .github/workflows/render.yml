@@ -21,20 +21,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    container:
+      image: manimcommunity/manim:stable
+      options: --user root
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
 
-      - name: Install Pro Stack & Montserrat ExtraBold Font
+      - name: Fast Setup (Font + Whisper + rclone ~25s)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg libcairo2-dev libpango1.0-dev pkg-config texlive texlive-latex-extra rclone fontconfig curl
-          mkdir -p ~/.local/share/fonts
-          curl -sL "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf" -o ~/.local/share/fonts/Montserrat-ExtraBold.ttf
-          fc-cache -fv
-          pip install manim requests faster-whisper edge-tts numpy
+          apt-get update -qq && apt-get install -y -qq rclone curl fontconfig
+          mkdir -p /usr/local/share/fonts
+          curl -sL "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-ExtraBold.ttf" -o /usr/local/share/fonts/Montserrat-ExtraBold.ttf
+          fc-cache -f
+          pip install -q --no-cache-dir requests faster-whisper edge-tts numpy
 
       - name: Load Past Approved Style From Archive (Google Drive)
         env:
