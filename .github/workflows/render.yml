@@ -1,0 +1,37 @@
+name: Render Math Short
+on:
+  workflow_dispatch:
+    inputs:
+      topic: { required: true, type: string }
+      feedback: { required: false, default: '', type: string }
+      mode: { required: true, default: 'preview', type: string }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Install Full Pro Video Stack (Manim, FFmpeg, Whisper, Remotion/HyperFrames Ready)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2-dev libpango1.0-dev pkg-config texlive texlive-latex-extra rclone fonts-dejavu-core
+          pip install manim requests faster-whisper edge-tts numpy
+      - name: Run AI Math Short Engine
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VIDEO_TOPIC: ${{ inputs.topic }}
+          USER_FEEDBACK: ${{ inputs.feedback }}
+          RENDER_MODE: ${{ inputs.mode }}
+        run: python3 engine.py
+      - name: Upload Preview Artifact
+        if: inputs.mode == 'preview'
+        uses: actions/upload-artifact@v4
+        with: { name: preview-video, path: build/preview.mp4 }
+      - name: Upload Final 1080p60 Directly to Google Drive (5TB)
+        if: inputs.mode == 'final'
+        env: { RCLONE_CONF: ${{ secrets.RCLONE_CONF }} }
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone copyto build/final_short.mp4 "gdrive:MathShorts_Studio/outputs/math_short_$(date +%Y%m%d_%H%M%S).mp4"
