@@ -37,31 +37,39 @@ USER FEEDBACK TO APPLY: {FEEDBACK if FEEDBACK else "None (First draft)"}
 """
 
 def call_gemini_json(prompt):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={API_KEY}"
-    r = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}, timeout=120)
-    r.raise_for_status()
-    return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+    models = ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
+    last_err = ""
+    for m in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={API_KEY}"
+        r = requests.post(url, json=payload, timeout=120)
+        if r.status_code == 200:
+            print(f"Using model: {m}")
+            return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+        last_err = f"{m} -> {r.status_code}: {r.text[:200]}"
+    raise RuntimeError(f"Gemini API failed: {last_err}")
 
 def generate_voiceover(text, out_wav="build/voice.wav"):
-    # LOCKED VOICE IDENTITY: Always 'Puck' via Google AI Studio TTS
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={API_KEY}"
-        r = requests.post(url, json={
-            "contents": [{"parts": [{"text": f"Speak in a consistent, confident, clear, fast-paced viral science narrator voice: {text}"}]}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}}
-            }
-        }, timeout=120)
-        if r.status_code == 200:
-            import base64
-            pcm = base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
-            with wave.open(out_wav, "wb") as wf:
-                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(24000); wf.writeframes(pcm)
-            print("Voice generated via Google AI Studio (Locked Voice: Puck)")
-            return out_wav
-    except Exception as e:
-        print(f"Google TTS fallback triggered: {e}")
+    tts_models = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
+    for m in tts_models:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={API_KEY}"
+            r = requests.post(url, json={
+                "contents": [{"parts": [{"text": f"Speak in a consistent, confident, clear, fast-paced viral science narrator voice: {text}"}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}}
+                }
+            }, timeout=120)
+            if r.status_code == 200:
+                import base64
+                pcm = base64.b64decode(r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+                with wave.open(out_wav, "wb") as wf:
+                    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(24000); wf.writeframes(pcm)
+                print(f"Voice generated via {m} (Locked Voice: Puck)")
+                return out_wav
+        except Exception as e:
+            print(f"TTS {m} skipped: {e}")
     import edge_tts
     asyncio.run(edge_tts.Communicate(text, "en-US-AndrewNeural", rate="+5%").save("build/voice.mp3"))
     subprocess.run(["ffmpeg", "-y", "-i", "build/voice.mp3", "-ar", "44100", "-ac", "1", out_wav], check=True)
