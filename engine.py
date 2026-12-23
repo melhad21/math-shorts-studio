@@ -120,7 +120,7 @@ def generate_voiceover(text: str, out_wav: str = "build/voice.wav") -> str:
             r = requests.post(
                 url,
                 json={
-                    "contents": [{"parts": [{"text": f"Speak in a consistent, confident, clear, fast-paced viral science narrator voice: {text}"}]}],
+                    "contents": [{"parts": [{"text": text}]}],
                     "generationConfig": {
                         "responseModalities": ["AUDIO"],
                         "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}},
