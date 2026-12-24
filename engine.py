@@ -15,6 +15,7 @@ import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 API_KEY = os.environ["GEMINI_API_KEY"]
+FREEAI_KEY = os.environ.get("FREEAI_API_KEY", "").strip()
 TOPIC = os.environ.get("VIDEO_TOPIC", "Evaluate the integral of (x^2 + 2x + 5)/(x + 1) from 0 to 4")
 FEEDBACK = os.environ.get("USER_FEEDBACK", "")
 MODE = os.environ.get("RENDER_MODE", "preview").strip().lower()
@@ -74,6 +75,38 @@ def extract_text_from_parts(parts: list) -> str:
         texts = [p.get("text", "") for p in parts if "text" in p]
     return "\n".join(texts).strip()
 
+
+def call_freeai_json(prompt, required_keys=("manim_code",)):
+    if not FREEAI_KEY:
+        return None
+    url = "https://www.freeai.com/api/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {FREEAI_KEY}", "Content-Type": "application/json"}
+    payload = {
+        "model": "auto/coding:free",
+        "messages": [
+            {"role": "system", "content": "Return ONLY valid raw JSON. No markdown fences, no extra text."},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.6
+    }
+    for attempt in range(3):
+        try:
+            with API_LOCK:
+                time.sleep(2)
+                r = requests.post(url, headers=headers, json=payload, timeout=240)
+            if r.status_code == 200:
+                txt = r.json()["choices"][0]["message"]["content"]
+                parsed = parse_safe_json(txt)
+                if all(k in parsed and str(parsed[k]).strip() for k in required_keys):
+                    print("Using provider: FreeAI (auto/coding:free)", flush=True)
+                    return parsed
+            else:
+                print(f"FreeAI skipped ({r.status_code}): {r.text[:180]}", flush=True)
+                time.sleep(5)
+        except Exception as e:
+            print(f"FreeAI attempt {attempt+1} failed: {e}", flush=True)
+            time.sleep(4)
+    return None
 
 def call_gemini_json(prompt: str, required_keys=("manim_code",), thinking_budget: int = 24576) -> dict:
     models = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]

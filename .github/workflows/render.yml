@@ -62,6 +62,7 @@ jobs:
       - name: Run Scene-by-Scene Cinema Engine (Max Thinking)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FREEAI_API_KEY: ${{ secrets.FREEAI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
           USER_FEEDBACK: ${{ inputs.feedback }}
           RENDER_MODE: ${{ inputs.mode }}
